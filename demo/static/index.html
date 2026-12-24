@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Demo giọng đọc</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #f5f6f8; color: #1c2330; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 24px; margin: 0 0 12px; }
+  h2 { font-size: 17px; margin: 28px 0 12px; }
+  .script { background: #fff; border: 1px solid #dde1e8; border-radius: 10px; padding: 14px 16px; line-height: 1.6; }
+  #chosen { background: #eef6ff; border: 2px solid #2563eb; border-radius: 12px; padding: 14px 16px; margin-top: 16px; }
+  #chosen h2 { margin: 0 0 10px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .bar input, .bar select { font: inherit; padding: 8px 10px; border: 1px solid #c9ced8; border-radius: 8px; background: #fff; }
+  .bar input { flex: 1; min-width: 180px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+  .card { background: #fff; border: 1px solid #dde1e8; border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .card.on { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; }
+  .name { font-weight: 600; }
+  .meta { font-size: 13px; color: #5b6475; }
+  audio { width: 100%; height: 36px; }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid #2563eb; padding: 7px; background: #fff; color: #2563eb; }
+  .card.on button { background: #2563eb; color: #fff; }
+  .note { font-size: 13px; color: #8a5300; background: #fff6e5; border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
+  .empty { color: #5b6475; margin: 0; }
+  #error { color: #b00020; }
+  .row { display: grid; grid-template-columns: 28px minmax(90px, 200px) 1fr auto auto; gap: 10px; align-items: center; padding: 5px 0; }
+  .track { background: #d9e6fb; border-radius: 4px; height: 12px; }
+  .fill { background: #2563eb; border-radius: 4px; height: 100%; }
+  .row button { padding: 3px 10px; }
+  .row .meta { white-space: nowrap; }
+  .who { grid-column: 2 / -1; margin-top: -6px; }
+  #nameForm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+  #nameForm input { font: inherit; padding: 8px 10px; border: 1px solid #c9ced8; border-radius: 8px; width: 260px; }
+  #nameForm button { padding: 8px 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Demo giọng đọc</h1>
+  <div class="script" id="script"></div>
+
+  <form id="nameForm">
+    <label for="name">Tên của bạn:</label>
+    <input id="name" maxlength="40" required autocomplete="name" placeholder="Nhập tên để bình chọn">
+    <button>Lưu tên</button>
+    <span class="meta" id="nameStatus" role="status"></span>
+  </form>
+
+  <section id="chosen">
+    <h2>Thống kê bình chọn</h2>
+    <p class="meta" id="totals"></p>
+    <div id="ranking"></div>
+  </section>
+
+  <p id="error" role="alert"></p>
+
+  <div class="bar">
+    <input id="search" type="search" placeholder="Tìm theo tên giọng…">
+    <select id="gender">
+      <option value="">Nam và nữ</option>
+      <option value="female">Nữ</option>
+      <option value="male">Nam</option>
+    </select>
+  </div>
+
+  <div id="groups"></div>
+</main>
+
+<script>
+const GROUPS = [
+  { key: "clone", title: "Giọng clone" },
+  { key: "preset", title: "Giọng Việt có sẵn" },
+  { key: "intl", title: "Giọng quốc tế", note: "Các giọng này không phải giọng tiếng Việt nên đọc đoạn trên có thể sai hoặc khó nghe." },
+];
+let voices = [];
+let selected = [];
+let counts = {};
+let names = {};
+let myName = "";
+let voters = 0;
+const player = new Audio();
+// Mã ngẫu nhiên lưu trên trình duyệt của máy này, tên được gắn theo mã
+const voter = localStorage.getItem("voter")
+  || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+localStorage.setItem("voter", voter);
+const $ = id => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function card(voice) {
+  const on = selected.includes(voice.id);
+  const box = el("div", "card" + (on ? " on" : ""));
+  box.dataset.id = voice.id;
+  const gender = { female: "Nữ", male: "Nam" }[voice.gender] || "";
+  box.append(
+    el("div", "name", voice.name),
+    el("div", "meta", [gender, voice.language, voice.duration ? voice.duration + " giây" : ""].filter(Boolean).join(" · "))
+  );
+  if (voice.audio) {
+    const audio = el("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = voice.audio;
+    box.append(audio);
+  } else {
+    box.append(el("div", "meta", "Giọng này không tạo được audio cho đoạn trên."));
+  }
+  box.append(el("div", "meta votes", `${counts[voice.id] || 0} lượt chọn`));
+  const button = el("button", "", on ? "✓ Bạn đã chọn (bấm để bỏ)" : "Chọn giọng này");
+  button.onclick = () => toggle(voice.id, !on, button);
+  box.append(button);
+  return box;
+}
+
+function renderStats() {
+  const ranked = voices.filter(v => counts[v.id]).sort((a, b) => counts[b.id] - counts[a.id]);
+  const total = ranked.reduce((sum, v) => sum + counts[v.id], 0);
+  $("totals").textContent = total
+    ? `${voters} người đã chọn · ${total} lượt chọn. Phần trăm là tỷ lệ người chọn giọng đó.`
+    : "Chưa có ai chọn. Bấm “Chọn giọng này” ở danh sách bên dưới, có thể chọn nhiều giọng.";
+  $("ranking").replaceChildren(...ranked.map((voice, i) => {
+    const row = el("div", "row");
+    const track = el("div", "track");
+    const fill = el("div", "fill");
+    fill.style.width = (counts[voice.id] / voters * 100) + "%";
+    track.append(fill);
+    const play = el("button", "", "▶ Nghe");
+    play.disabled = !voice.audio;
+    play.onclick = () => {
+      for (const audio of document.querySelectorAll("audio")) audio.pause();
+      player.src = voice.audio;
+      player.play();
+    };
+    row.append(
+      el("strong", "", String(i + 1)),
+      el("span", "name", voice.name + (selected.includes(voice.id) ? " ✓" : "")),
+      track,
+      el("span", "meta", `${counts[voice.id]} (${Math.round(counts[voice.id] / voters * 100)}%)`),
+      play,
+      el("div", "meta who", "Người chọn: " + names[voice.id].join(", "))
+    );
+    row.querySelector(".who").style.whiteSpace = "normal";
+    return row;
+  }));
+}
+
+function renderGroups() {
+  const query = $("search").value.trim().toLowerCase();
+  const gender = $("gender").value;
+  const sections = GROUPS.map(group => {
+    const items = voices.filter(v => v.group === group.key
+      && (!gender || v.gender === gender)
+      && v.name.toLowerCase().includes(query));
+    if (!items.length) return null;
+    const section = el("section");
+    section.append(el("h2", "", `${group.title} (${items.length})`));
+    if (group.note) section.append(el("p", "note", group.note));
+    const grid = el("div", "grid");
+    grid.append(...items.map(card));
+    section.append(grid);
+    return section;
+  }).filter(Boolean);
+  $("groups").replaceChildren(...sections);
+}
+
+// Chỉ cập nhật trạng thái thẻ đang có, không dựng lại danh sách để audio đang phát không bị ngắt
+function apply(data) {
+  selected = data.mine;
+  names = data.names;
+  counts = Object.fromEntries(Object.entries(names).map(([id, list]) => [id, list.length]));
+  // Chỉ điền lại ô tên khi tên đã lưu thay đổi, để không ghi đè chữ đang gõ
+  if (data.name !== myName) {
+    myName = data.name;
+    $("name").value = myName;
+  }
+  $("nameStatus").textContent = myName ? `Đang bình chọn với tên “${myName}”` : "";
+  voters = data.voters;
+  renderStats();
+  for (const box of $("groups").querySelectorAll(".card")) {
+    const fresh = card(voices.find(v => v.id === box.dataset.id));
+    box.className = fresh.className;
+    box.querySelector(".votes").replaceWith(fresh.querySelector(".votes"));
+    box.querySelector("button").replaceWith(fresh.querySelector("button"));
+  }
+}
+
+const loadVotes = () => request("api/votes?voter=" + voter);
+
+async function request(url, options) {
+  const response = await fetch(url, { cache: "no-store", ...options, headers: { "ngrok-skip-browser-warning": "1", ...(options || {}).headers } });
+  if (!response.ok) throw new Error(response.status);
+  return response.json();
+}
+
+const post = (url, body) => request(url, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+async function saveName(event) {
+  event.preventDefault();
+  try {
+    apply(await post("api/register", { voter, name: $("name").value }));
+    $("error").textContent = "";
+  } catch {
+    $("error").textContent = "Không lưu được tên. Hãy nhập tên rồi thử lại.";
+  }
+}
+
+async function toggle(id, on, button) {
+  if (!myName) {
+    $("nameStatus").textContent = "Hãy nhập tên và bấm “Lưu tên” trước khi chọn.";
+    $("name").scrollIntoView({ block: "center" });
+    $("name").focus();
+    return;
+  }
+  button.disabled = true;
+  try {
+    const data = await post("api/votes", { voter, voice_id: id, selected: on });
+    $("error").textContent = "";
+    apply(data);
+  } catch {
+    button.disabled = false;
+    $("error").textContent = "Không lưu được lựa chọn. Hãy kiểm tra kết nối rồi thử lại.";
+  }
+}
+
+// Chỉ phát một giọng tại một thời điểm
+document.addEventListener("play", e => {
+  player.pause();
+  for (const audio of document.querySelectorAll("audio")) if (audio !== e.target) audio.pause();
+}, true);
+
+async function init() {
+  try {
+    const [manifest, saved] = await Promise.all([request("voices.json"), loadVotes()]);
+    voices = manifest.voices;
+    $("script").textContent = manifest.text;
+    renderGroups();
+    apply(saved);
+    $("nameForm").onsubmit = saveName;
+    $("search").oninput = renderGroups;
+    $("gender").onchange = renderGroups;
+    setInterval(() => loadVotes().then(apply).catch(() => {}), 5000);
+  } catch {
+    $("error").textContent = "Không tải được danh sách giọng.";
+  }
+}
+init();
+</script>
+</body>
+</html>
